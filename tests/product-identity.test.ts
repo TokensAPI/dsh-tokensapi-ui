@@ -2,7 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { productVersion } from "../src/shared/product-identity.ts"
-import { observeProductIdentity, resetProductIdentity } from "../src/client/shell/product-identity.ts"
+import { observeProductIdentity, resetProductIdentity, shortVersion } from "../src/client/shell/product-identity.ts"
 import { TokensBrandName, TokensProductVersion } from "../src/client/shell/BrandSlots.tsx"
 
 describe("product version", () => {
@@ -11,6 +11,12 @@ describe("product version", () => {
   })
   it.each([undefined, "", "latest", "0.8", "0.8.0 <script>", 8, "0.2.3-alpha.4-da0d984-dirty-and-a-very-long-suffix-over-the-limit"])("rejects %o", value => {
     expect(productVersion(value)).toBeUndefined()
+  })
+})
+
+describe("short version", () => {
+  it.each([["0.8.0", "0.8.0"], ["0.8.0-alpha.0.20261209.76", "0.8.0"], ["1.12.3+build", "1.12.3"]])("%s → %s", (full, short) => {
+    expect(shortVersion(full)).toBe(short)
   })
 })
 
@@ -33,7 +39,11 @@ describe("product identity in the sidebar wordmark", () => {
     await new Promise(resolve => setTimeout(resolve, 40))
     expect(read).toHaveBeenCalledTimes(2)
     // The first, slower answer belongs to the old connection and must not win.
-    expect(renderToStaticMarkup(createElement(TokensProductVersion))).toContain(">0.8.0-alpha.1<")
+    const markup = renderToStaticMarkup(createElement(TokensProductVersion))
+    // The wordmark shows the release number; the full version is the tooltip and the data attribute.
+    expect(markup).toContain(">0.8.0<")
+    expect(markup).toContain('title="0.8.0-alpha.1"')
+    expect(markup).toContain('data-tokens-product-version="0.8.0-alpha.1"')
     stop()
     expect(reset).toBeUndefined()
   })

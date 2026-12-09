@@ -172,10 +172,10 @@
 /* Installed release, after the wordmark (TokensCowork 0.8+ desktop reports it). */
 .version {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 4px;
   color: var(--dsw-alias-label-tertiary, currentColor);
   font-family: system-ui, sans-serif;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1;

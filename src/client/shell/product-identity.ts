@@ -44,6 +44,11 @@ export function observeProductIdentity(options: {
   };
 }
 
+/** `major.minor.patch` of a release version, for the space beside the wordmark. */
+export function shortVersion(version: string): string {
+  return /^\d+\.\d+\.\d+/u.exec(version)?.[0] ?? version;
+}
+
 /** Test seam. */
 export function resetProductIdentity(): void {
   setVersion(undefined);

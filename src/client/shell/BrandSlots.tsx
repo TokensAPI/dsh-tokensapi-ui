@@ -3,7 +3,7 @@ import lightLogoUrl from "./assets/tokensapi-quicksand-mark.svg";
 import runzhouLogo from "./assets/runzhou-mark.svg";
 import unififiLogo from "./assets/unififi-mark.svg";
 import { PartnerBrandMark, PartnerBrandText } from "./PartnerBrand.tsx";
-import { useProductVersion } from "./product-identity.ts";
+import { shortVersion, useProductVersion } from "./product-identity.ts";
 import css from "./BrandSlots.module.css";
 
 export interface TokensBrandMarkProps {
@@ -43,7 +43,14 @@ export function TokensHeroBrandMark({ size, className }: TokensBrandMarkProps): 
 /** Installed release beside the wordmark; renders nothing where the shell reports no version. */
 export function TokensProductVersion(): React.JSX.Element | null {
   const version = useProductVersion();
-  return version === undefined ? null : <span className={css.version} data-tokens-product-version>{version}</span>;
+  if (version === undefined) return null;
+  // The 24px wordmark leaves room for a release number only; pre-release and
+  // build stamps stay in the tooltip (and in the desktop About dialog).
+  return (
+    <span className={css.version} title={version} data-tokens-product-version={version}>
+      {shortVersion(version)}
+    </span>
+  );
 }
 
 /** Expanded-sidebar wordmark occupant. */
