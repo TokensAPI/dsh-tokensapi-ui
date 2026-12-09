@@ -7,8 +7,47 @@ import { runStartupMigration } from "./automation-migration-startup.ts"
 
 // Public DSH 0.2 service boundaries. Kept structural because the theme also
 // builds against the 0.1 client SDK; never reach into private storage/runtime.
+/** DSH 0.2.1: one flat request with a selector field, addressed to a Session; rows carry `sessionId`. */
+interface LegacySchedule {
+  catalog(): Promise<NativeTask[]>
+  create(sessionId: string, request: NativeRequest): Promise<{ id: string }>
+}
+/** DSH 0.2.3: `create(request, actorSessionId?)` with typed `timing` and `target`; rows carry `target`. */
+export type TypedTiming =
+  | { kind: "at"; at: string } | { kind: "after"; after_seconds: number }
+  | { kind: "daily"; daily: { time: string; time_zone: string } }
+  | { kind: "weekly"; weekly: { time: string; time_zone: string; weekdays: number[] } }
+  | { kind: "cron"; cron: { expression: string; time_zone: string } }
+export interface TypedCreateRequest {
+  title: string; prompt: string; timing: TypedTiming
+  target: { kind: "session"; sessionId: string }
+}
+interface TypedSchedule {
+  catalog(): Promise<Array<{ id: string; prompt: string; target?: { kind: string; sessionId?: string } }>>
+  create(request: TypedCreateRequest, actorSessionId?: string): Promise<{ id: string }>
+  view(request: { id: string }): Promise<unknown>
+}
+type ScheduleService = LegacySchedule | TypedSchedule
+
+/** 0.2.3 added per-task reads (`view`) together with the typed create; 0.2.1 has neither. */
+function isTypedSchedule(schedule: ScheduleService): schedule is TypedSchedule {
+  return typeof (schedule as Partial<TypedSchedule>).view === "function"
+}
+
+/** Map the migration's flat request onto 0.2.3's typed timing, delivered to one existing Session. */
+export function typedCreateRequest(sessionId: string, request: NativeRequest): TypedCreateRequest {
+  const { title, prompt } = request
+  const timing: TypedTiming = request.at !== undefined ? { kind: "at", at: request.at }
+    : request.after_seconds !== undefined ? { kind: "after", after_seconds: request.after_seconds }
+    : request.daily !== undefined ? { kind: "daily", daily: request.daily }
+    : request.weekly !== undefined ? { kind: "weekly", weekly: request.weekly }
+    : request.cron !== undefined ? { kind: "cron", cron: request.cron }
+    : (() => { throw new Error("迁移请求缺少执行时间。") })()
+  return { title, prompt, timing, target: { kind: "session", sessionId } }
+}
+
 interface MigrationServices {
-  schedule: { catalog(): Promise<NativeTask[]>; create(sessionId: string, request: NativeRequest): Promise<{ id: string }> }
+  schedule: ScheduleService
   sessionPersistence: {
     stat(id: string): Promise<{ header: { origin?: string; cwd?: string }; formatStatus?: string } | undefined>
     flush(): Promise<void>
@@ -25,8 +64,15 @@ export function nativeMigrationTarget(ctx: Context): MigrationTarget {
   const { schedule, sessionPersistence, sessionController, workspaceRegistry } = services
   const directoryKey = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path)
   return {
-    catalog: () => schedule.catalog(),
-    create: (id, request) => schedule.create(id, request),
+    async catalog() {
+      if (!isTypedSchedule(schedule)) return schedule.catalog()
+      // A `new` target has no fixed Session; the migration only ever creates `session` targets.
+      return (await schedule.catalog()).map(row => ({ id: row.id, prompt: row.prompt, sessionId: row.target?.sessionId ?? "" }))
+    },
+    create: (id, request) => isTypedSchedule(schedule)
+      // No acting Agent: the migration is a Host-side import, like a human caller.
+      ? schedule.create(typedCreateRequest(id, request), undefined)
+      : schedule.create(id, request),
     async ensureSession(task, dedicatedId) {
       const usable = async (id: string): Promise<boolean> => {
         if (workspaceRegistry.archivedSessionIds.includes(id)) return false

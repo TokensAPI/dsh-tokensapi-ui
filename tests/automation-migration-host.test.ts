@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { Context } from "@deepseek-ai/cordis"
-import { nativeMigrationTarget } from "../src/automation-migration-host.ts"
+import { nativeMigrationTarget, typedCreateRequest } from "../src/automation-migration-host.ts"
 import type { AutomationTask } from "../src/shared/automation-contract.ts"
 
 const task = { name: "日报", originSessionId: "origin", projectPath: "C:/work" } as AutomationTask
@@ -43,5 +43,63 @@ describe("native migration session binding", () => {
     const h = fixture(); h.services.sessionPersistence.stat.mockRejectedValue(new Error("disk unavailable"))
     await expect(h.target.ensureSession(task, "dedicated")).rejects.toThrow("disk unavailable")
     expect(h.services.sessionController.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("native migration on the DSH 0.2.3 schedule API", () => {
+  function typedFixture(rows: Array<{ id: string; prompt: string; target?: { kind: string; sessionId?: string } }> = []) {
+    const schedule = {
+      catalog: vi.fn(async () => rows),
+      create: vi.fn(async () => ({ id: "schedule-typed" })),
+      view: vi.fn(async () => undefined),
+    }
+    const services = {
+      schedule,
+      sessionPersistence: { stat: vi.fn(async () => undefined), flush: vi.fn(async () => {}) },
+      sessionController: { create: vi.fn(), rename: vi.fn() },
+      workspaceRegistry: { archivedSessionIds: [] as string[] },
+    }
+    return { schedule, target: nativeMigrationTarget({ get: (key: keyof typeof services) => services[key] } as unknown as Context) }
+  }
+
+  it("creates with typed timing and a session target, no acting Agent", async () => {
+    const h = typedFixture()
+    const request = { title: "日报", prompt: "p", daily: { time: "09:30:00", time_zone: "Asia/Shanghai" } }
+    expect(await h.target.create("session-a", request)).toEqual({ id: "schedule-typed" })
+    expect(h.schedule.create).toHaveBeenCalledWith({
+      title: "日报", prompt: "p",
+      timing: { kind: "daily", daily: { time: "09:30:00", time_zone: "Asia/Shanghai" } },
+      target: { kind: "session", sessionId: "session-a" },
+    }, undefined)
+  })
+
+  it.each([
+    [{ at: "2027-01-01T00:00:00.000Z" }, { kind: "at", at: "2027-01-01T00:00:00.000Z" }],
+    [{ after_seconds: 60 }, { kind: "after", after_seconds: 60 }],
+    [{ weekly: { time: "08:00:00", time_zone: "UTC", weekdays: [1] } }, { kind: "weekly", weekly: { time: "08:00:00", time_zone: "UTC", weekdays: [1] } }],
+    [{ cron: { expression: "0 8 31 * *", time_zone: "UTC" } }, { kind: "cron", cron: { expression: "0 8 31 * *", time_zone: "UTC" } }],
+  ])("maps %o to typed timing", (selector, timing) => {
+    expect(typedCreateRequest("s", { title: "t", prompt: "p", ...selector }).timing).toEqual(timing)
+  })
+
+  it("refuses a request without any timing", () => {
+    expect(() => typedCreateRequest("s", { title: "t", prompt: "p" })).toThrow("缺少执行时间")
+  })
+
+  it("reads the delivery Session from the row's target", async () => {
+    const h = typedFixture([
+      { id: "a", prompt: "x", target: { kind: "session", sessionId: "s1" } },
+      { id: "b", prompt: "y", target: { kind: "new" } },
+    ])
+    expect(await h.target.catalog()).toEqual([
+      { id: "a", prompt: "x", sessionId: "s1" },
+      { id: "b", prompt: "y", sessionId: "" },
+    ])
+  })
+
+  it("keeps the 0.2.1 call shape where the service has no typed API", async () => {
+    const h = fixture()
+    await h.target.create("session-a", { title: "t", prompt: "p", after_seconds: 60 })
+    expect(h.services.schedule.create).toHaveBeenCalledWith("session-a", { title: "t", prompt: "p", after_seconds: 60 })
   })
 })

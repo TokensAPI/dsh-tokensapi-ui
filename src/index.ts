@@ -20,6 +20,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { installAutomationMigration } from './automation-migration-host.ts'
 import { OrganizationThemeHost } from './organization-theme-host.ts'
 import { API_KEY_REF, THEME_CHANNEL } from './shared/organization-theme.ts'
+import { PRODUCT_CHANNEL, PRODUCT_VERSION_ENV, productVersion } from './shared/product-identity.ts'
 
 export const name = 'dsh-tokensapi-ui'
 export const inject = ['connection', 'skills']
@@ -417,10 +418,19 @@ function notifySkillCatalog(ctx: Context, invalidate: () => void): void {
   } catch {}
 }
 
+/**
+ * Services an RPC channel needs to be served. `connection.rpc.handle` mounts a
+ * route on the Host's WebServer: DSH 0.2.3 looks the WebServer up when the
+ * channel registers and refuses the channel if it is not there yet, which is
+ * the case right after start-up, so every channel waits for it explicitly.
+ * DSH 0.2.1 serves its WebServer before plugins load; waiting costs nothing.
+ */
+const RPC_SERVICES = ["connection", "webServer"] as const
+
 export function apply(ctx: Context): void {
   installAutomationMigration(ctx)
   ctx.logger.info("[dsh-tokensapi-ui] host loaded")
-  ctx.inject(["connection", "credentials"], (scoped) => {
+  ctx.inject([...RPC_SERVICES, "credentials"], (scoped) => {
     const host = scoped as unknown as {
       connection: HostConnection
       credentials: { resolve(ref: string): Promise<{ value: string } | undefined> }
@@ -436,9 +446,22 @@ export function apply(ctx: Context): void {
     )
     scoped.effect(() => () => theme.dispose(), "tokens-core: organization theme lifecycle")
   })
+  // Product identity for the sidebar wordmark. The TokensCowork desktop shell
+  // names its release in the Host's environment; elsewhere the value is absent
+  // and the browser half shows the name alone.
+  ctx.inject([...RPC_SERVICES], (scoped) => {
+    const connection = (scoped as unknown as { connection: HostConnection }).connection
+    const version = productVersion(process.env[PRODUCT_VERSION_ENV])
+    scoped.effect(
+      () => connection.rpc.handle(PRODUCT_CHANNEL, async (endpoint) => endpoint === "identity"
+        ? { ok: true, value: version === undefined ? {} : { version } }
+        : fail("unknown product endpoint"), { authority: "trusted-host" }),
+      "tokens-core: product identity rpc",
+    )
+  })
   // Mount the channel only when the Connection service is present (headless
   // compositions load the plugin but expose no transport).
-  ctx.inject(["connection", "skills"], (scoped) => {
+  ctx.inject([...RPC_SERVICES, "skills"], (scoped) => {
     const connection = (scoped as unknown as { connection: HostConnection }).connection
     const skills = (scoped as unknown as { skills: HostSkills }).skills
     let invalidateSkills = (): void => {}

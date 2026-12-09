@@ -59,7 +59,7 @@ describe("sidebar branding contract", () => {
     expect(mark.props.children).toHaveLength(4);
     expect(mark.props.children[0].props).toMatchObject({ width: 24, height: 24, "aria-hidden": "true" });
     expect(mark.props.children[1].props).toMatchObject({ width: 24, height: 24, "aria-hidden": "true" });
-    expect(TokensBrandName().props.children).toHaveLength(3);
+    expect(TokensBrandName().props.children).toHaveLength(4);
   });
 
   it("keeps the capability header seam aligned and strengthens light branding", () => {

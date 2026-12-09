@@ -9,6 +9,8 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import { injectTheme, setActiveSkin } from "./theme/inject.ts";
 import { observeOrganizationTheme } from "./theme/organization-theme.ts";
 import { THEME_CHANNEL } from "../shared/organization-theme.ts";
+import { PRODUCT_CHANNEL, type ProductIdentity } from "../shared/product-identity.ts";
+import { observeProductIdentity } from "./shell/product-identity.ts";
 import { CapabilityPanel, CapabilityWorkspace, setCapabilityWorkspaceLayout } from "./shell/CapabilityWorkspace.tsx";
 import { installCapabilityNavigation } from "./shell/native-capability-navigation.ts";
 import type { ILayout } from "@deepseek-ai/dsh-client-ui-layout/client";
@@ -61,6 +63,15 @@ export function apply(ctx: ClientContext): void {
     onCredentialChange: (listener) => ctx.remote.$on("credentials/reference-updated", listener),
     onConnectionReset: (listener) => ctx.on("connection/reset", listener),
   }, setActiveSkin), "tokens-core: organization theme");
+  ctx.effect(() => observeProductIdentity({
+    read: async () => {
+      const connection = ctx.get("connection") as ConnectionHandle;
+      const result = await connection.rpc.call(PRODUCT_CHANNEL, "identity", {});
+      if (!result.ok) throw new Error("product identity unavailable");
+      return result.value as ProductIdentity;
+    },
+    onConnectionReset: (listener) => ctx.on("connection/reset", listener),
+  }), "tokens-core: product identity");
   ctx.effect(() => observeFocusModality(), "tokens-core: dialog trigger focus");
   ctx.effect(() => observeStartupGate(), "tokens-core: startup loading");
   ctx.effect(() => observeDesktopSettingsSelect(), "tokens-core: desktop settings select");

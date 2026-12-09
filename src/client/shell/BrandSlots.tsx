@@ -3,6 +3,7 @@ import lightLogoUrl from "./assets/tokensapi-quicksand-mark.svg";
 import runzhouLogo from "./assets/runzhou-mark.svg";
 import unififiLogo from "./assets/unififi-mark.svg";
 import { PartnerBrandMark, PartnerBrandText } from "./PartnerBrand.tsx";
+import { useProductVersion } from "./product-identity.ts";
 import css from "./BrandSlots.module.css";
 
 export interface TokensBrandMarkProps {
@@ -39,6 +40,12 @@ export function TokensHeroBrandMark({ size, className }: TokensBrandMarkProps): 
     className={[css.heroMark, className].filter(Boolean).join(" ")} width={size} height={size} />;
 }
 
+/** Installed release beside the wordmark; renders nothing where the shell reports no version. */
+export function TokensProductVersion(): React.JSX.Element | null {
+  const version = useProductVersion();
+  return version === undefined ? null : <span className={css.version} data-tokens-product-version>{version}</span>;
+}
+
 /** Expanded-sidebar wordmark occupant. */
 export function TokensBrandName(): React.JSX.Element {
   return (
@@ -48,6 +55,7 @@ export function TokensBrandName(): React.JSX.Element {
       <span className={css.unififiName}>
         <PartnerBrandText name="UNIFIFI" />
       </span>
+      <TokensProductVersion />
     </span>
   );
 }

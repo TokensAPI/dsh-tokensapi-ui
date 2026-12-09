@@ -168,3 +168,19 @@
 }
 .sidebarMark .unififiMark img,
 .sidebarMark .runzhouMark img { border-radius: 0; }
+
+/* Installed release, after the wordmark (TokensCowork 0.8+ desktop reports it). */
+.version {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--dsw-alias-label-tertiary, currentColor);
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  opacity: 0.8;
+  vertical-align: middle;
+}
+/* Partner lockups are block-level and fill the slot; the version stays with the TokensCowork wordmark only. */
+:global(html:is([data-theme="unififi"], [data-theme="runzhou"])) .version { display: none; }
