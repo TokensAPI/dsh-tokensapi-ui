@@ -1,9 +1,18 @@
 name: release
 
 # Tag-driven release: push a `v*` tag (matching package.json version) →
-# build the plugin, pack a tarball (lib/ + skills/ + manifest), and publish a
-# GitHub Release. The desktop update agent reads `manifest.json` from the
-# latest release to decide whether to hot-swap the client or prompt a restart.
+# check, build the plugin, pack a tarball (lib/ + skills/ + manifest), publish
+# a GitHub Release and the same tarball to the private registry
+# https://npm.tokensapi.ai/. The desktop update agent reads `manifest.json` from
+# the latest release to decide whether to hot-swap the client or prompt a restart.
+#
+# Prereleases (version with a `-` suffix, e.g. 0.2.32-rc.1) are published as a
+# GitHub *prerelease* (never "Latest", so 0.7.x update agents ignore it) and to
+# npm dist-tag `next` (never `latest`, which 0.7.x and the market read).
+# scripts/validate-release.mjs decides the dist-tag; do not hard-code it here.
+#
+# Retry a failed run from the Actions page. A published exact version is never
+# overwritten.
 on:
   push:
     tags:
@@ -12,11 +21,21 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NPM_REGISTRY: https://npm.tokensapi.ai/
+
 jobs:
   release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'TokensAPI/dsh-tokensapi-ui'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
         with:
@@ -26,9 +45,22 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          registry-url: https://npm.tokensapi.ai/
+
+      - name: Validate tag, version and bilingual changelog
+        id: validate
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/validate-release.mjs "$RELEASE_TAG"
 
       - name: Install
         run: pnpm install --no-frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
 
       - name: Build
         run: pnpm build
@@ -39,19 +71,62 @@ jobs:
       - name: Pack tarball + manifest
         run: node scripts/make-release.mjs
 
-      - name: Verify tag matches package version
+      - name: Verify tarball contents
         run: |
-          PKG_VER="v$(node -p "require('./package.json').version")"
-          if [ "${{ github.ref_name }}" != "$PKG_VER" ]; then
-            echo "::error::tag ${{ github.ref_name }} != package.json version $PKG_VER"
-            exit 1
-          fi
+          tar -tzf dist/*.tgz > dist/contents.txt
+          for f in package/package.json package/lib/index.js package/lib/client.js package/CHANGELOG.md package/CHANGELOG.en.md; do
+            grep -qx "$f" dist/contents.txt || { echo "::error::tarball is missing $f"; exit 1; }
+          done
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "${{ github.ref_name }}"
-          dist/*.tgz dist/manifest.json
-          --title "${{ github.ref_name }}"
-          --generate-notes
+          PRERELEASE: ${{ steps.validate.outputs.prerelease }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub Release $RELEASE_TAG already exists; not recreating."
+          elif [ "$PRERELEASE" = 'true' ]; then
+            gh release create "$RELEASE_TAG" dist/*.tgz dist/manifest.json -R "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TAG" --generate-notes --prerelease --latest=false
+          else
+            gh release create "$RELEASE_TAG" dist/*.tgz dist/manifest.json -R "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TAG" --generate-notes
+          fi
+
+      - name: Publish to private npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.VERDACCIO_PUBLISH_TOKEN }}
+          DIST_TAG: ${{ steps.validate.outputs.dist_tag }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo '::error::VERDACCIO_PUBLISH_TOKEN repository secret is missing.' >&2
+            exit 1
+          fi
+          case "$DIST_TAG" in latest|next) ;; *) echo "::error::unexpected dist-tag '$DIST_TAG'"; exit 1 ;; esac
+          publisher="$(npm whoami --registry="$NPM_REGISTRY")"
+          if [ "$publisher" != 'tokenscowork' ]; then
+            echo "::error::publisher must be tokenscowork (got $publisher)" >&2
+            exit 1
+          fi
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          # An unreachable or unauthorised registry must stop the release, not
+          # be read as "this version has not been published yet".
+          set +e
+          out="$(npm view "$name@$version" version --registry="$NPM_REGISTRY" 2>"$RUNNER_TEMP/view.err")"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            # Exit 0 with no output = the package exists but this version does not.
+            if [ -n "$out" ]; then
+              echo "::error::refusing to overwrite published $name@$version" >&2
+              exit 1
+            fi
+          elif ! grep -Eq 'E404|404 Not Found' "$RUNNER_TEMP/view.err"; then
+            echo "::error::cannot confirm $name@$version is unpublished:"
+            cat "$RUNNER_TEMP/view.err" >&2
+            exit 1
+          fi
+          npm publish dist/"$name-$version".tgz --ignore-scripts --registry="$NPM_REGISTRY" --tag="$DIST_TAG"
+          npm view "$name" dist-tags --registry="$NPM_REGISTRY"

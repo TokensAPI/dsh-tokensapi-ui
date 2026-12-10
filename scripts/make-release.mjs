@@ -31,7 +31,7 @@ for (const required of ["lib/index.js", "lib/client.js"]) {
 // Stage the runtime payload under dist/package/ (npm tarball convention).
 rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist/package", { recursive: true });
-for (const item of ["lib", "skills", "licenses", "package.json", "cordis.patch.yml", "README.md"]) {
+for (const item of ["lib", "skills", "licenses", "package.json", "cordis.patch.yml", "README.md", "CHANGELOG.md", "CHANGELOG.en.md"]) {
   if (existsSync(item)) cpSync(item, join("dist/package", item), { recursive: true });
 }
 
