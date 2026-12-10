@@ -128,5 +128,5 @@ jobs:
             cat "$RUNNER_TEMP/view.err" >&2
             exit 1
           fi
-          npm publish dist/"$name-$version".tgz --ignore-scripts --registry="$NPM_REGISTRY" --tag="$DIST_TAG"
+          npm publish "./dist/$name-$version.tgz" --ignore-scripts --registry="$NPM_REGISTRY" --tag="$DIST_TAG"
           npm view "$name" dist-tags --registry="$NPM_REGISTRY"
